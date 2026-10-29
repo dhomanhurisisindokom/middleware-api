@@ -1,32 +1,32 @@
 const crypto = require("crypto");
+const { validateSecret } = require("./config");
 
 const ALGORITHM = "aes-256-cbc";
-const SECRET_KEY = process.env.ENCRYPT_SECRET || "ilyasai-encrypt-secret-32chars!!"; // harus 32 char
 const IV_LENGTH = 16;
 
-/**
- * Encrypt plaintext string → base64 string (iv:ciphertext)
- */
-function encrypt(text) {
+/** Encrypt plaintext string to iv:ciphertext (hex:base64). */
+function encrypt(text, secret = process.env.ENCRYPT_SECRET) {
   const iv = crypto.randomBytes(IV_LENGTH);
-  const key = Buffer.from(SECRET_KEY.slice(0, 32));
+  const key = Buffer.from(validateSecret(secret), "ascii");
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-  let encrypted = cipher.update(text, "utf8", "base64");
-  encrypted += cipher.final("base64");
-  return iv.toString("hex") + ":" + encrypted;
+  const encrypted = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+  return iv.toString("hex") + ":" + encrypted.toString("base64");
 }
 
-/**
- * Decrypt (iv:ciphertext) base64 → plaintext string
- */
-function decrypt(encryptedText) {
+/** Decrypt iv:ciphertext (hex:base64) to plaintext string. */
+function decrypt(encryptedText, secret = process.env.ENCRYPT_SECRET) {
+  if (typeof encryptedText !== "string" ||
+      !/^[a-fA-F0-9]{32}:[A-Za-z0-9+/]+={0,2}$/.test(encryptedText)) {
+    throw new Error("Invalid encrypted payload");
+  }
   const [ivHex, encrypted] = encryptedText.split(":");
-  const iv = Buffer.from(ivHex, "hex");
-  const key = Buffer.from(SECRET_KEY.slice(0, 32));
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
-  let decrypted = decipher.update(encrypted, "base64", "utf8");
-  decrypted += decipher.final("utf8");
-  return decrypted;
+  const key = Buffer.from(validateSecret(secret), "ascii");
+  const ciphertext = Buffer.from(encrypted, "base64");
+  if (!ciphertext.length || ciphertext.length % 16 !== 0 || ciphertext.toString("base64") !== encrypted) {
+    throw new Error("Invalid encrypted payload");
+  }
+  const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(ivHex, "hex"));
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
 }
 
 module.exports = { encrypt, decrypt };

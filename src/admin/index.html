@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Middleware Gateway</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script src="/admin/admin.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><div class="shell header-inner"><a class="wordmark" href="/admin/">Middleware <span>Gateway</span></a><span class="protocol">AES-256-CBC</span></div></header>
+  <main class="shell">
+    <section class="intro"><h1>Gateway settings</h1><p>Manage upstream routes and encryption.</p></section>
+    <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+    <section id="login-panel" class="login-panel" aria-labelledby="login-title">
+      <div><h2 id="login-title">Admin access</h2><p>Sign in with your server's admin token.</p></div>
+      <form id="login-form"><label for="admin-token">Admin token</label><input id="admin-token" type="password" autocomplete="off" required minlength="32" spellcheck="false" placeholder="Enter admin token"><button id="login-button" type="submit">Sign in</button></form>
+      <p class="hint">Token stays in memory for this session only.</p>
+    </section>
+    <section id="workspace" hidden>
+      <div class="toolbar"><p id="revision" class="meta"></p><div class="actions"><button id="reload" type="button" class="secondary">Reload</button><button id="logout" type="button" class="secondary">Sign out</button></div></div>
+      <div id="discard-confirm" class="notice" hidden><p id="discard-text"></p><div class="actions"><button id="discard-yes" type="button" class="danger">Discard changes</button><button id="discard-no" type="button" class="secondary">Cancel</button></div></div>
+      <form id="config-form">
+        <fieldset id="config-fields">
+          <section class="section" aria-labelledby="routes-title">
+            <div class="section-heading"><div><h2 id="routes-title">Routes</h2><p>Match requests by path prefix.</p></div><button id="add-route" type="button" class="secondary">+ Add route</button></div>
+            <div id="routes" class="routes"></div><p id="empty-routes" class="empty" hidden>No routes yet. Add a route to forward requests.</p>
+            <details class="routing-help"><summary>Routing rules</summary><div><p>Longest matching prefix wins. <code>/billing</code> matches <code>/billing/users</code>, not <code>/billing-old</code>.</p><p>With <strong>Strip prefix</strong> enabled, <code>/billing/users</code> becomes <code>/users</code> at the target URL.</p><p><code>/</code> is the fallback. Disabled routes are skipped; a fallback may still match. <code>/admin</code> and <code>/health</code> are reserved.</p></div></details>
+          </section>
+          <section class="section secret-section" aria-labelledby="secret-title">
+            <div class="section-heading"><div><h2 id="secret-title">Encryption</h2><p>One secret for all routes.</p></div><span class="protocol">AES-256-CBC</span></div>
+            <div class="secret-editor"><label for="new-secret">New secret <span class="optional">Optional</span></label><div class="input-actions"><input id="new-secret" type="password" minlength="32" maxlength="32" pattern="[\x20-\x7e]{32}" autocomplete="new-password" spellcheck="false" placeholder="Leave blank to keep current secret" aria-describedby="secret-hint"><button id="toggle-secret" type="button" class="secondary" aria-pressed="false">Show</button><button id="generate-secret" type="button" class="secondary">Generate</button></div><p id="secret-hint" class="hint">32 ASCII characters. Current secret is never shown.</p><label class="check"><input id="confirm-rotation" type="checkbox">Clients are ready for the new secret. The old secret stops working after saving.</label></div>
+          </section>
+        </fieldset>
+        <div class="savebar"><p id="save-state">All changes saved</p><button id="save" type="submit">Save changes</button></div>
+      </form>
+    </section>
+    <footer>Changes apply immediately. No restart needed.</footer>
+  </main>
+  <template id="route-template">
+    <article class="route">
+      <div class="route-heading"><h3 class="route-label"></h3><button type="button" class="remove secondary danger-text">Remove</button></div>
+      <div class="route-grid">
+        <div class="field"><label class="name-label">Name</label><input class="route-name" required maxlength="100" placeholder="Billing API"></div>
+        <div class="field"><label class="prefix-label">Path prefix</label><input class="route-prefix mono" required pattern="/(?:[a-zA-Z0-9_\-]+(?:/[a-zA-Z0-9_\-]+)*)?" placeholder="/billing" spellcheck="false"></div>
+        <div class="field target-field"><label class="target-label">Target URL</label><input class="route-target mono" type="url" required maxlength="2048" placeholder="https://api.example.com/v1" spellcheck="false"></div>
+      </div>
+      <div class="route-options"><label class="check"><input class="route-enabled" type="checkbox">Enabled</label><label class="check"><input class="route-strip" type="checkbox">Strip prefix</label></div>
+      <div class="delete-confirm notice" hidden><p>Remove this route? Takes effect when saved.</p><div class="actions"><button type="button" class="delete-yes danger">Remove route</button><button type="button" class="delete-no secondary">Cancel</button></div></div>
+    </article>
+  </template>
+</body>
+</html>

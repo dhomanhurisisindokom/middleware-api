@@ -1,3 +1,5 @@
+name: middleware-api
+
 services:
   middleware-api:
     build:
@@ -6,8 +8,15 @@ services:
     container_name: middleware-api
     restart: unless-stopped
     ports:
-      - "8081:3000"
+      - "127.0.0.1:8081:3000"
     env_file:
       - .env
+    environment:
+      CONFIG_FILE: /app/data/config.json
+    volumes:
+      - gateway-data:/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+volumes:
+  gateway-data:

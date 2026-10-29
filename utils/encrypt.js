@@ -1,29 +1,20 @@
-const crypto = require("crypto");
+require("dotenv").config();
+const { encrypt: encryptText } = require("../src/crypto");
 
-const SECRET = "ilyasai-encrypt-secret-32chars!!";
-
-function encrypt(data) {
-  const iv = crypto.randomBytes(16);
-  const key = Buffer.from(SECRET.slice(0, 32));
-  const cipher = crypto.createCipheriv("aes-256-cbc", key, iv);
-  let encrypted = cipher.update(JSON.stringify(data), "utf8", "base64");
-  encrypted += cipher.final("base64");
-  return `${iv.toString("hex")}:${encrypted}`;
+function encrypt(data, secret = process.env.ENCRYPT_SECRET) {
+  return encryptText(JSON.stringify(data), secret);
 }
 
 if (require.main === module) {
   const input = process.argv[2];
   if (!input) {
-    console.error("Usage: node encrypt.js <jsonString>");
+    console.error("Usage: ENCRYPT_SECRET=<active-secret> node utils/encrypt.js <jsonString>");
     process.exit(1);
   }
-
   try {
-    const data = JSON.parse(input);
-    const result = encrypt(data);
-    console.log(result);
+    console.log(encrypt(JSON.parse(input)));
   } catch (error) {
-    console.error("Error: Invalid JSON input");
+    console.error(`Error: ${error.message}`);
     process.exit(1);
   }
 }

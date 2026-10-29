@@ -1,444 +1,308 @@
-# 🔐 Middleware API Gateway
+# Middleware API Gateway
 
-Express.js API gateway ringan yang meneruskan request ke upstream API secara dinamis, lalu mengembalikan response dalam bentuk **terenkripsi (AES-256-CBC)**.
+Express.js gateway dengan UI admin, beberapa target berdasarkan prefix path, dan enkripsi response AES-256-CBC. Target URL dan secret bisa diganti tanpa restart; API upstream tidak perlu diubah.
 
-Project ini cocok dipakai sebagai layer middleware di depan API existing, tanpa perlu mendefinisikan route satu per satu.
+## Kemampuan
 
----
+- UI di `/admin/` untuk menambah, mengubah, menonaktifkan, dan menghapus target.
+- Setiap target memiliki nama, prefix path, target URL, dan pilihan menghapus prefix.
+- Prefix paling panjang yang cocok pada batas segmen dipilih terlebih dahulu.
+- Satu secret enkripsi global untuk semua target, bisa dirotasi dari UI.
+- Secret aktif tidak dikembalikan melalui API admin.
+- Konfigurasi tersimpan atomik di file dengan mode `0600`, bukan di browser.
+- Perubahan langsung aktif. Request yang sedang berjalan tetap memakai snapshot konfigurasi awal.
+- Meneruskan method, query asli (termasuk parameter berulang), header aplikasi, dan body JSON.
+- Mendekripsi request dengan envelope `encrypted: true`; mengenkripsi body response upstream.
+- Status HTTP upstream dipertahankan. Timeout 30 detik; redirect upstream tidak diikuti.
 
-## ✨ Fitur
+## Mulai
 
-- Proxy **semua path** secara dinamis
-- Mendukung **semua method HTTP** (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, dll)
-- **Query param** diteruskan apa adanya
-- **Header** diteruskan apa adanya ke upstream
-- **Payload/body JSON** diteruskan apa adanya
-- Payload **terenkripsi** dari client akan **didekripsi** terlebih dahulu sebelum diteruskan ke upstream, berlaku untuk semua method dengan body (POST, PUT, PATCH, dll.)
-- Response upstream dibungkus dalam format terenkripsi
-- Status code asli dari upstream tetap dipertahankan
-- Siap dijalankan via **Docker Compose**
+Butuh Node.js 20+ atau Docker Compose.
 
----
+1. Buat `.env` lokal. Jangan commit file ini:
 
-## 🏗 Arsitektur
+   ```dotenv
+   PORT=3000
+   UPSTREAM_URL=http://host.docker.internal:8080
+   ENCRYPT_SECRET=<secret-acak-tepat-32-karakter-ASCII>
+   ADMIN_TOKEN=<token-admin-acak-minimal-32-karakter>
+   ```
 
-```text
-Client
-  │
-  │  request ke path apa pun
-  ▼
-Middleware API Gateway :8081
-  │
-  │  forward path + query + headers + body
-  ▼
-Upstream API
-  │
-  │  response asli
-  ▼
-Middleware API Gateway
-  │
-  │  encrypt response body
-  ▼
-Client  ← { encrypted: true, algorithm: "AES-256-CBC", data: "..." }
-```
+   Buat nilai berbeda untuk secret dan token admin:
 
-> Gateway ini tidak memvalidasi header auth sendiri. Header dari client diteruskan ke upstream.
+   ```bash
+   node -e 'console.log(require("crypto").randomBytes(24).toString("base64url"))'
+   node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))'
+   ```
 
----
+   Perintah pertama menghasilkan secret 32 karakter. Perintah kedua menghasilkan token admin 64 karakter. Simpan keduanya secara aman. Placeholder dalam contoh `.env` harus diganti, bukan dipakai apa adanya.
 
-## 🛠 Tech Stack
+2. Jalankan:
 
-- Node.js 20
-- Express.js 4
-- Axios
-- AES-256-CBC (`crypto` bawaan Node.js)
-- Docker
-- Docker Compose
+   ```bash
+   npm ci
+   npm start
+   ```
 
----
+   Buka `http://localhost:3000/admin/`, lalu masukkan `ADMIN_TOKEN`.
 
-## 📁 Struktur Project
+   Atau dengan Docker:
 
-```text
-middleware-api/
-├── documentation/
-│   ├── README.md       # Dokumentasi teknis lengkap
-│   └── HIGHLEVEL.md    # Dokumentasi konsep high-level
-├── docker-compose.yml
-├── Dockerfile
-├── package.json
-├── README.md
-├── .env                # Konfigurasi environment (tidak di-commit)
-└── src/
-    ├── index.js
-    └── crypto.js
-```
+   ```bash
+   docker compose up -d --build
+   ```
 
----
+   Buka `http://localhost:8081/admin/`. Volume `gateway-data` mempertahankan konfigurasi saat container dibuat ulang. Jangan menjalankan `docker compose down -v` kecuali memang ingin menghapus konfigurasi tersimpan.
 
-## ⚙️ Environment Variables
+3. Ubah target dan secret lewat UI, lalu pilih **Save changes**. Tidak perlu restart.
 
-Semua konfigurasi disimpan di file `.env` di root project:
+Tanpa `ADMIN_TOKEN`, proxy tetap berjalan tetapi API admin ditutup dengan `503`. Mengaktifkan/mengganti token admin membutuhkan restart; token ini tidak dapat diedit melalui UI.
 
-```env
-PORT=3000
-UPSTREAM_URL=http://202.91.30.242:8080/
-ENCRYPT_SECRET=ilyasai-encrypt-secret-32chars!!
-```
+## Deploy ke server (Docker + Cloudflare Tunnel)
 
-| Variable | Default | Keterangan |
-|---|---|---|
-| `PORT` | `3000` | Port aplikasi di dalam container |
-| `UPSTREAM_URL` | `http://host.docker.internal:8080` | Base URL upstream API |
-| `ENCRYPT_SECRET` | `ilyasai-encrypt-secret-32chars!!` | Secret untuk AES-256-CBC |
+Pola ini tidak membuka port publik di server. Container hanya listen di `127.0.0.1:8081`; Cloudflare Tunnel meneruskan HTTPS dari subdomain ke port tersebut. TLS ditangani Cloudflare, jadi tidak perlu nginx atau certbot.
 
-> ⚠️ `ENCRYPT_SECRET` harus 32 karakter agar cocok untuk AES-256.
-> File `.env` sudah terdaftar di `.gitignore` — jangan di-commit ke repository.
+Prasyarat: Docker + Docker Compose, `cloudflared` yang sudah berjalan sebagai service dengan tunnel aktif, dan domain yang dikelola Cloudflare.
 
----
-
-## 🚀 Menjalankan dengan Docker Compose
-
-File `docker-compose.yml` sudah disediakan.
-
-### 1. Masuk ke folder project
+### 1. Ambil kode dan siapkan `.env`
 
 ```bash
-cd /root/.openclaw/workspace/middleware-api
+git clone https://github.com/dhomanhurisisindokom/middleware-api.git
+cd middleware-api
+cp .env.example .env
+chmod 600 .env
 ```
 
-### 2. Build dan jalankan container
+Isi `ENCRYPT_SECRET` dan `ADMIN_TOKEN` dengan nilai acak (lihat perintah di bagian **Mulai**), serta `UPSTREAM_URL` sebagai target fallback awal.
+
+### 2. Jalankan container
 
 ```bash
 docker compose up -d --build
-```
-
-### 3. Cek container
-
-```bash
 docker compose ps
+curl -s http://127.0.0.1:8081/health   # {"status":"ok"}
 ```
 
-### 4. Lihat log
+Container memakai `restart: unless-stopped`, jadi otomatis hidup lagi setelah reboot.
 
-```bash
-docker compose logs -f
-```
+### 3. Hubungkan subdomain lewat Cloudflare Tunnel
 
-### 5. Stop container
+Di Cloudflare Zero Trust, buka **Networks → Tunnels → (tunnel Anda) → Public Hostname → Add**:
 
-```bash
-docker compose down
-```
+| Field | Nilai |
+|---|---|
+| Subdomain | `middleware` (contoh) |
+| Domain | domain Anda |
+| Service | `HTTP` → `localhost:8081` |
 
----
-
-## 🧩 Contoh `docker-compose.yml`
+Cloudflare otomatis membuat CNAME `middleware.<domain>` → `<tunnel-id>.cfargotunnel.com` (proxied). Jika tunnel dikelola lewat file `config.yml` lokal, tambahkan rule sebelum catch-all `http_status:404`:
 
 ```yaml
-services:
-  middleware-api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: middleware-api
-    restart: unless-stopped
-    ports:
-      - "8081:3000"
-    env_file:
-      - .env
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+ingress:
+  - hostname: middleware.example.com
+    service: http://localhost:8081
+  # ...rule lain...
+  - service: http_status:404
 ```
 
-> Konfigurasi dibaca otomatis dari file `.env` via `env_file`.
+lalu restart `cloudflared` dan buat DNS-nya:
 
----
+```bash
+cloudflared tunnel route dns <nama-tunnel> middleware.example.com
+```
 
-## 📡 Cara Kerja Routing
+### 4. Verifikasi
 
-Gateway ini akan meneruskan semua request selain:
-- `GET /`
-- `GET /health`
+```bash
+curl -s https://middleware.example.com/health
+curl -s -o /dev/null -w '%{http_code}\n' https://middleware.example.com/admin/api/config   # 401
+```
 
-Contoh mapping request:
+Buka `https://middleware.example.com/admin/` dan login dengan `ADMIN_TOKEN`.
 
-| Request ke Gateway | Diteruskan ke Upstream |
+### Update versi
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Konfigurasi di volume `gateway-data` tetap utuh. Jangan menjalankan `docker compose down -v` kecuali memang ingin menghapus konfigurasi.
+
+### Lokasi data
+
+Tidak perlu database. Konfigurasi (route, secret, revisi) disimpan sebagai satu file JSON di Docker volume:
+
+- Di dalam container: `/app/data/config.json`
+- Di host: `/var/lib/docker/volumes/middleware-api_gateway-data/_data/config.json`
+
+File berizin `600` dan berisi secret plaintext. Backup:
+
+```bash
+docker cp middleware-api:/app/data/config.json ./config-backup.json && chmod 600 ./config-backup.json
+```
+
+Simpan backup di tempat aman; jangan commit ke Git.
+
+### Troubleshooting
+
+| Gejala | Penyebab umum |
 |---|---|
-| `GET /testExample?id_register=123` | `GET {UPSTREAM_URL}/testExample?id_register=123` |
-| `POST /users` | `POST {UPSTREAM_URL}/users` |
-| `PUT /orders/10` | `PUT {UPSTREAM_URL}/orders/10` |
-| `DELETE /items/99` | `DELETE {UPSTREAM_URL}/items/99` |
+| `502 Bad Gateway` dari Cloudflare | Container mati atau port ingress salah; cek `docker compose ps` dan `docker compose logs` |
+| Admin API `503` | `ADMIN_TOKEN` belum diisi di `.env`; isi lalu `docker compose up -d` |
+| Admin API `403 Origin not allowed` | Reverse proxy tidak meneruskan header `Host` asli |
+| Container restart terus | `ENCRYPT_SECRET` bukan 32 karakter atau `config.json` rusak; cek `docker compose logs` |
+| Mengubah `.env` tidak berefek | Setelah `config.json` ada, secret dan route dibaca dari file itu; ubah lewat UI |
 
-Jadi kalau `UPSTREAM_URL` adalah:
+## Routing beberapa target
 
-```text
-https://api-stag.jasaraharja.co.id
-```
+Contoh konfigurasi melalui UI:
 
-maka request ini:
+| Nama | Prefix | Target URL | Hapus prefix |
+|---|---|---|---|
+| Layanan A | `/layanan-a` | `https://a.example.com/api` | Ya |
+| Layanan B | `/layanan-b` | `https://b.example.com` | Ya |
+| Detail A | `/layanan-a/detail` | `https://detail.example.com/v2` | Ya |
+| Fallback opsional | `/` | `https://default.example.com` | Tidak |
 
-```bash
-curl --location 'http://localhost:8081/testExample?id_register=40001-2019-000002' \
---header 'apiKey: your-api-key'
-```
+Hasil:
 
-akan diteruskan menjadi:
+- `/layanan-a/users?id=1` diteruskan ke `https://a.example.com/api/users?id=1`.
+- `/layanan-b/orders` diteruskan ke `https://b.example.com/orders`.
+- `/layanan-a/detail/42` diteruskan ke `https://detail.example.com/v2/42` karena prefix lebih spesifik.
+- `/layanan-abc` tidak cocok dengan `/layanan-a`; masuk fallback jika tersedia.
+- Jika **Hapus prefix** dimatikan, path lengkap dipertahankan setelah base path target.
+- Target nonaktif diabaikan. Request masih bisa cocok dengan prefix lain, termasuk fallback `/`.
+- Tanpa target yang cocok, gateway mengembalikan `404`.
 
-```bash
-curl --location 'https://api-stag.jasaraharja.co.id/testExample?id_register=40001-2019-000002' \
---header 'apiKey: your-api-key'
-```
+Prefix unik, case-sensitive, hanya berisi segmen huruf/angka/`_`/`-`, tanpa slash penutup. `/admin` dan `/health` dicadangkan, termasuk subpath-nya. `GET /` tetap menjadi info service, bukan request proxy.
 
----
+Target wajib HTTP/HTTPS, boleh memiliki base path, tetapi tidak boleh mengandung username/password, query, atau fragment. Target internal/private diperbolehkan untuk integrasi service. Karena itu, akses admin harus dibatasi ke operator tepercaya.
 
-## 🧪 Contoh Penggunaan
+Instalasi pertama membuat fallback `/` dari `UPSTREAM_URL`, sehingga routing lama tetap berfungsi. Hapus fallback di UI jika hanya prefix tertentu yang boleh diterima.
 
-### GET dengan query param
+## Environment dan prioritas konfigurasi
 
-```bash
-curl --location 'http://localhost:8081/testExample?id_register=40001-2019-000002' \
---header 'apiKey: your-api-key'
-```
+| Variable | Penggunaan |
+|---|---|
+| `PORT` | Port server; default `3000` |
+| `ADMIN_TOKEN` | Token login admin; minimal 32 karakter ASCII tanpa spasi; tidak memiliki default |
+| `CONFIG_FILE` | File konfigurasi; default `data/config.json`; Docker Compose memakai `/app/data/config.json` |
+| `ENCRYPT_SECRET` | Bootstrap saat file konfigurasi belum ada; tepat 32 karakter ASCII yang dapat dicetak |
+| `UPSTREAM_URL` | Bootstrap fallback `/`; default `http://host.docker.internal:8080` |
 
-### POST dengan JSON body biasa (tidak terenkripsi)
+**Setelah file konfigurasi dibuat, secret dan target di file tersebut menjadi sumber konfigurasi utama.** Mengubah `.env` tidak menimpa nilai yang telah disimpan UI. File invalid membuat startup gagal, bukan diam-diam kembali ke nilai lama.
 
-```bash
-curl --location 'http://localhost:8081/some-endpoint' \
---header 'Content-Type: application/json' \
---header 'Authorization: Bearer token-anda' \
---data '{
-  "name": "Ilyas",
-  "email": "ilyas@example.com"
-}'
-```
+`data/`, `.env`, dan `node_modules/` diabaikan Git. File konfigurasi berisi secret plaintext agar server dapat memakainya; lindungi host, volume, backup, dan akses file. Jalankan satu instance proses untuk satu file konfigurasi. Penyimpanan ini bukan database bersama dan tidak mendukung beberapa proses penulis sekaligus.
 
-### POST/PUT/PATCH dengan payload terenkripsi
+## Rotasi secret
 
-Jika client mengirim payload yang sudah dienkripsi, gunakan format berikut (berlaku untuk semua method dengan body):
+1. Siapkan secret baru tepat 32 karakter ASCII, atau pilih **Buat acak** di UI.
+2. Salin secara aman dan siapkan perubahan di semua client. UI tidak akan mengembalikan secret setelah disimpan.
+3. Centang konfirmasi rotasi, lalu simpan pada waktu yang disepakati dengan client.
+4. Perbarui secret aktif client. Kunci lama tidak lagi diterima untuk request baru. Tidak ada masa transisi dua kunci.
 
-```bash
-curl --location 'http://localhost:8081/some-endpoint' \
---header 'Content-Type: application/json' \
---data '{
+Secret berlaku untuk semua target, bukan per target. Rotasi tidak mengubah `ADMIN_TOKEN` atau `.env`. Utilitas client di `utils/` memakai `ENCRYPT_SECRET` environment/`.env`; setelah rotasi, sesuaikan nilainya secara eksplisit dengan secret aktif gateway.
+
+## Request dan response
+
+Request JSON biasa diteruskan tanpa perlu dienkripsi. Untuk request terenkripsi:
+
+```json
+{
   "encrypted": true,
   "algorithm": "AES-256-CBC",
   "data": "<iv_hex>:<ciphertext_base64>"
-}'
+}
 ```
 
-Middleware akan mendekripsi field `data` terlebih dahulu sebelum meneruskan plaintext body ke upstream.
+Dekripsi berlaku pada method dengan body, termasuk `POST`, `PUT`, `PATCH`, dan `DELETE`; body `GET`/`HEAD` tidak diteruskan.
 
-### PUT dengan JSON body
-
-```bash
-curl --location --request PUT 'http://localhost:8081/some-endpoint/123' \
---header 'Content-Type: application/json' \
---data '{
-  "status": "active"
-}'
-```
-
----
-
-## 📦 Format Response Terenkripsi
-
-Semua response dari upstream dibungkus seperti ini:
+Response upstream dibungkus:
 
 ```json
 {
   "encrypted": true,
   "algorithm": "AES-256-CBC",
-  "data": "<iv_hex>:<base64_ciphertext>"
+  "data": "<iv_hex>:<ciphertext_base64>"
 }
 ```
 
-Keterangan:
-- `encrypted`: penanda bahwa body sudah dienkripsi
-- `algorithm`: algoritma enkripsi yang dipakai
-- `data`: gabungan IV dan ciphertext
+IV acak 16 byte, hex 32 karakter; ciphertext Base64 dengan padding PKCS#7. Client harus memakai secret yang sama. Status yang secara protokol tidak memiliki body, seperti `204`/`304`, tetap tidak memiliki body; respons `HEAD` juga tidak membawa body.
 
-> Bahkan jika upstream mengembalikan error JSON seperti `401`, `404`, atau `500`, body response tetap akan dienkripsi dengan format yang sama.
+```bash
+curl 'http://localhost:8081/layanan-a/users?id=1' \
+  --header 'apiKey: your-api-key'
 
----
+node utils/encrypt.js '{"id":42}'
+node utils/decrypt.js '<iv_hex>:<ciphertext_base64>'
+```
 
-## 🔓 Cara Decrypt di Sisi Client
+Utilitas membutuhkan secret aktif di environment. Jangan menaruh secret dalam source code atau command history.
 
-### Node.js
+Header autentikasi aplikasi diteruskan ke upstream. Header hop-by-hop seperti `Host`, `Connection`, dan `Content-Length` tidak diteruskan. Header response upstream, termasuk cookie dan redirect `Location`, tidak disalin; ini wrapper body API, bukan reverse proxy transparan untuk browser.
 
-```js
-const crypto = require("crypto");
+Kesalahan gateway/admin tidak dienkripsi: `400` payload/konfigurasi invalid, `401` token admin invalid, `403` origin admin ditolak, `404` tidak ada target, `409` revisi konfigurasi usang, `413` payload terlalu besar, `429` terlalu banyak login gagal, `502` upstream gagal, `503` admin belum aktif, `504` timeout upstream. Body request/response upstream maksimal 10 MiB; konfigurasi admin maksimal 128 KiB.
 
-const ENCRYPT_SECRET = "ilyasai-encrypt-secret-32chars!!";
+## API admin
 
-function decrypt(encryptedData) {
-  const [ivHex, enc] = encryptedData.split(":");
-  const iv = Buffer.from(ivHex, "hex");
-  const key = Buffer.from(ENCRYPT_SECRET.slice(0, 32));
-  const decipher = crypto.createDecipheriv("aes-256-cbc", key, iv);
-  let decrypted = decipher.update(enc, "base64", "utf8");
-  decrypted += decipher.final("utf8");
-  return JSON.parse(decrypted);
-}
+Semua API di bawah `/admin/api` memerlukan `Authorization: Bearer <ADMIN_TOKEN>`. Tidak memakai cookie/session browser. Token hanya berada di memori halaman dan hilang saat reload/keluar.
 
-async function main() {
-  const response = await fetch("http://localhost:8081/testExample?id_register=40001-2019-000002", {
-    headers: {
-      apiKey: "your-api-key"
+- `GET /admin/api/config`: membaca `{ revision, secretConfigured, routes }`, tanpa secret.
+- `PUT /admin/api/config`: menyimpan seluruh daftar target dan secret baru opsional.
+
+Contoh body penyimpanan:
+
+```json
+{
+  "revision": 1,
+  "routes": [
+    {
+      "id": "layanan-a",
+      "name": "Layanan A",
+      "prefix": "/layanan-a",
+      "targetUrl": "https://a.example.com/api",
+      "stripPrefix": true,
+      "enabled": true
     }
-  });
-
-  const body = await response.json();
-  const data = decrypt(body.data);
-  console.log(data);
-}
-
-main();
-```
-
-### Python
-
-```python
-import base64, json
-from Crypto.Cipher import AES
-
-SECRET = b"ilyasai-encrypt-secret-32chars!!"
-
-def decrypt(encrypted_data: str):
-    iv_hex, enc = encrypted_data.split(":")
-    iv = bytes.fromhex(iv_hex)
-    enc_bytes = base64.b64decode(enc)
-    cipher = AES.new(SECRET[:32], AES.MODE_CBC, iv)
-    decrypted = cipher.decrypt(enc_bytes)
-    pad = decrypted[-1]
-    return json.loads(decrypted[:-pad].decode())
-```
-
----
-
-## ❤️ Endpoint Internal Gateway
-
-### `GET /`
-Menampilkan info service.
-
-Contoh response:
-
-```json
-{
-  "message": "Middleware API is running 🚀",
-  "upstream": "https://api-stag.jasaraharja.co.id",
-  "encryption": "AES-256-CBC"
+  ]
 }
 ```
 
-### `GET /health`
-Health check sederhana.
+Untuk rotasi, sertakan field `secret`. Jika tidak ada, secret lama dipertahankan. Secret kosong ditolak. Gunakan revisi dari GET terakhir; revisi usang menghasilkan `409` agar perubahan operator lain tidak tertimpa. UI mempertahankan draft saat penyimpanan gagal.
 
-```json
-{
-  "status": "ok"
-}
+## Keamanan dan batasan
+
+- HTTPS wajib untuk akses lewat jaringan tak tepercaya. Enkripsi CBC tidak menggantikan TLS dan tidak memberi autentikasi/integritas ciphertext.
+- Jangan gunakan kunci default lama yang pernah dipublikasikan. Instalasi yang sudah memakai `.env` lama harus melakukan rotasi.
+- Jangan gunakan token admin sebagai kredensial API upstream.
+- Batasi `/admin` melalui firewall/VPN/reverse proxy. API admin memiliki pemeriksaan origin, CSP, cache `no-store`, dan pembatasan login gagal; bukan pengganti pembatasan jaringan.
+- Jika di belakang reverse proxy, teruskan `Host` asli. Rate limit memakai alamat koneksi langsung; di belakang proxy beberapa pengguna bisa berbagi batas yang sama.
+- Jangan membuka proxy untuk pengguna tak tepercaya jika target memiliki akses jaringan internal. Autentikasi client API tetap ditangani upstream/Kong.
+- JSON saja; belum mendukung multipart, file, streaming, raw XML, WebSocket, atau retry otomatis.
+- Cocok sebagai adapter enkripsi di belakang Kong; bukan pengganti autentikasi/governance API utama.
+
+## Pengujian
+
+```bash
+npm test
+npm audit --omit=dev
 ```
 
----
+Pengujian memakai upstream lokal dan direktori konfigurasi sementara: pemilihan prefix, forwarding, validasi, akses admin, konflik revisi, persistensi, kegagalan tulis, rotasi secret, request berjalan, timeout, dan redirect.
 
-## 📋 Catatan Penting
-
-- Saat ini body request paling aman untuk **JSON**
-- Header auth seperti `apiKey`, `Authorization`, dan custom header lain akan diteruskan ke upstream
-- Gateway ini tidak melakukan validasi schema request atau response
-- Gateway ini bukan load balancer, tapi proxy middleware sederhana dengan enkripsi response
-- Jika upstream tidak bisa diakses, gateway akan mengembalikan `502 Bad Gateway`
-
----
-
-## 🚧 Pengembangan Lanjutan
-
-Kalau ingin dibuat lebih lengkap, next improvement yang masuk akal:
-
-- dukungan `x-www-form-urlencoded`
-- dukungan `multipart/form-data`
-- dukungan raw XML / plain text
-- configurable timeout
-- retry policy ke upstream
-- whitelist / blacklist path tertentu
-- rate limiting
-- request/response logging
-
----
-
-## 🧭 Opsi Penggunaan
-
-Project ini bisa dipakai dalam beberapa skenario:
-
-- **Dynamic encrypted API gateway** untuk upstream API internal atau eksternal
-- **Pass-through proxy** saat endpoint upstream bersifat dinamis dan sering bertambah
-- **Adapter layer** untuk third-party API yang ingin dibungkus sebelum dikonsumsi client
-- **Secure façade** di depan legacy API tanpa perlu mengubah API asli
-- **Internal integration layer** antar service, bila ingin menambahkan enkripsi response tanpa mengubah upstream
-- **Staging/testing gateway** untuk simulasi behavior production
-
----
-
-## 🧩 Jika Customer Sudah Menggunakan Kong API Gateway
-
-Jika customer sudah memakai **Kong API Gateway**, project ini **bukan pengganti Kong**. Posisi yang paling tepat adalah sebagai **service pelengkap** di belakang Kong.
-
-### Posisi yang direkomendasikan
+## Struktur
 
 ```text
-Client
-  ↓
-Kong API Gateway
-  ↓
-middleware-api
-  ↓
-Upstream API
+src/
+  index.js          # Bootstrap environment, store, server
+  app.js            # API admin, static UI, proxy
+  config.js         # Validasi, revisi, persistensi atomik
+  routing.js        # Pencocokan prefix dan URL upstream
+  crypto.js         # AES-256-CBC
+  admin/            # HTML, CSS, JavaScript UI
+utils/              # Utilitas enkripsi/dekripsi client
+test/               # Tes integrasi dan unit
 ```
 
-Dalam pola ini:
-- **Kong** menangani routing, auth, rate limiting, monitoring, dan governance API
-- **middleware-api** menangani custom logic seperti **response encryption**
-
-### Opsi penggunaan bersama Kong
-
-1. **Sebagai upstream service di belakang Kong**
-   - cocok jika semua endpoint pada satu integrasi perlu response terenkripsi
-
-2. **Sebagai adapter khusus untuk endpoint tertentu**
-   - hanya route sensitif yang diarahkan ke middleware ini
-   - route lain tetap langsung ke upstream melalui Kong
-
-3. **Sebagai pengganti custom plugin Kong**
-   - cocok jika implementasi encrypt response di Kong plugin terlalu rumit atau mahal untuk di-maintain
-
-4. **Sebagai transition layer sementara**
-   - dipakai lebih dulu sebagai service terpisah
-   - nanti logic dapat dipindahkan ke plugin Kong atau service lain jika sudah matang
-
-### Yang tidak direkomendasikan
-
-- Menjadikan project ini sebagai **gateway utama kedua** di samping Kong
-- Mendobelkan fungsi utama Kong seperti auth, rate limit, atau API governance di service ini
-
-### Rekomendasi
-
-Jika customer sudah punya Kong, maka positioning terbaik project ini adalah:
-
-- **custom encrypted upstream adapter behind Kong**
-
-Dengan begitu, project ini tetap bernilai tanpa menabrak peran Kong sebagai gateway utama.
-
----
-
-## 📌 Ringkasan
-
-Project ini sekarang berfungsi sebagai:
-
-- **dynamic API gateway**
-- **pass-through request proxy**
-- **encrypted response wrapper**
-- **encrypted request decryptor** — mendekripsi payload terenkripsi dari client sebelum diteruskan ke upstream
-- **custom encrypted adapter** untuk integrasi API tertentu
-
-Jadi tidak perlu lagi mendefinisikan endpoint satu per satu saat upstream API bertambah.
+Dokumentasi di `documentation/` adalah catatan versi awal single-upstream. README ini menjadi acuan perilaku multi-target dan UI saat ini.

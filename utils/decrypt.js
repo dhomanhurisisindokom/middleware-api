@@ -1,26 +1,22 @@
-const crypto = require("crypto");
+require("dotenv").config();
+const { decrypt: decryptText } = require("../src/crypto");
 
-const SECRET = "ilyasai-encrypt-secret-32chars!!";
-
-function decrypt(encryptedData) {
-  const [ivHex, enc] = encryptedData.split(":");
-  const iv = Buffer.from(ivHex, "hex");
-  const key = Buffer.from(SECRET.slice(0, 32));
-  const decipher = crypto.createDecipheriv("aes-256-cbc", key, iv);
-  let decrypted = decipher.update(enc, "base64", "utf8");
-  decrypted += decipher.final("utf8");
-  return JSON.parse(decrypted);
+function decrypt(encryptedData, secret = process.env.ENCRYPT_SECRET) {
+  return JSON.parse(decryptText(encryptedData, secret));
 }
 
 if (require.main === module) {
   const input = process.argv[2];
   if (!input) {
-    console.error("Usage: node decrypt.js <ivHex:base64Cipher>");
+    console.error("Usage: ENCRYPT_SECRET=<active-secret> node utils/decrypt.js <ivHex:base64Cipher>");
     process.exit(1);
   }
-
-  const result = decrypt(input);
-  console.log(JSON.stringify(result, null, 2));
+  try {
+    console.log(JSON.stringify(decrypt(input), null, 2));
+  } catch (error) {
+    console.error(`Error: ${error.message}`);
+    process.exit(1);
+  }
 }
 
 module.exports = { decrypt };
