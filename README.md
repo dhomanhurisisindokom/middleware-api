@@ -49,10 +49,11 @@ Butuh Node.js 20+ atau Docker Compose.
    Atau dengan Docker:
 
    ```bash
+   sudo install -d -m 700 /opt/middleware-api/data
    docker compose up -d --build
    ```
 
-   Buka `http://localhost:8081/admin/`. Volume `gateway-data` mempertahankan konfigurasi saat container dibuat ulang. Jangan menjalankan `docker compose down -v` kecuali memang ingin menghapus konfigurasi tersimpan.
+   Buka `http://localhost:8081/admin/`. Konfigurasi tersimpan di `/opt/middleware-api/data` melalui bind mount dan tetap ada saat container dibuat ulang. Jika memakai named volume versi lama, ikuti bagian migrasi sebelum menjalankan konfigurasi baru.
 
 3. Ubah target dan secret lewat UI, lalu pilih **Save changes**. Tidak perlu restart.
 
@@ -82,6 +83,7 @@ Isi `ENCRYPT_SECRET` dan `ADMIN_TOKEN` dengan nilai acak (lihat perintah di bagi
 ### 2. Jalankan container
 
 ```bash
+sudo install -d -m 700 /opt/middleware-api/data
 docker compose up -d --build
 docker compose ps
 curl -s http://127.0.0.1:8081/health   # {"status":"ok"}
@@ -131,22 +133,42 @@ git pull
 docker compose up -d --build
 ```
 
-Konfigurasi di volume `gateway-data` tetap utuh. Jangan menjalankan `docker compose down -v` kecuali memang ingin menghapus konfigurasi.
+Konfigurasi di `/opt/middleware-api/data` tetap utuh. Folder bind mount tidak dihapus oleh `docker compose down` maupun `docker compose down -v`. Menghapus folder host tetap akan menghapus konfigurasi.
 
 ### Lokasi data
 
-Tidak perlu database. Konfigurasi (route, secret, revisi) disimpan sebagai satu file JSON di Docker volume:
+Tidak perlu database. Konfigurasi (route, secret, revisi) disimpan sebagai satu file JSON melalui bind mount:
 
 - Di dalam container: `/app/data/config.json`
-- Di host: `/var/lib/docker/volumes/middleware-api_gateway-data/_data/config.json`
+- Di host: `/opt/middleware-api/data/config.json`
 
-File berizin `600` dan berisi secret plaintext. Backup:
+Folder berizin `700`, file berizin `600`, dan berisi secret plaintext. Container saat ini berjalan sebagai root sehingga folder dimiliki root. Folder harus dibuat sebelum container dijalankan; `create_host_path: false` mencegah pembuatan folder kosong secara tidak sengaja.
+
+Backup ke folder privat:
 
 ```bash
-docker cp middleware-api:/app/data/config.json ./config-backup.json && chmod 600 ./config-backup.json
+sudo install -d -m 700 /opt/middleware-api/backups
+sudo cp -p /opt/middleware-api/data/config.json "/opt/middleware-api/backups/config-$(date +%Y%m%d-%H%M%S).json"
 ```
 
 Simpan backup di tempat aman; jangan commit ke Git.
+
+### Migrasi dari named volume versi lama
+
+Lakukan sebelum menjalankan Compose baru. Container lama harus masih tersedia. Pastikan `/opt/middleware-api/data/config.json` belum ada; jangan menimpa konfigurasi tujuan tanpa memeriksanya.
+
+```bash
+sudo install -d -m 700 /opt/middleware-api/data
+sudo test ! -e /opt/middleware-api/data/config.json || exit 1
+docker stop middleware-api
+sudo docker cp middleware-api:/app/data/config.json /opt/middleware-api/data/config.json
+sudo chown root:root /opt/middleware-api/data/config.json
+sudo chmod 600 /opt/middleware-api/data/config.json
+docker compose up -d
+curl --fail http://127.0.0.1:8081/health
+```
+
+Periksa target dan revisi melalui UI. Named volume lama `middleware-api_gateway-data` tidak terhapus otomatis; biarkan sebagai cadangan sampai hasil migrasi terverifikasi. Jangan menghapus volume lama sebelum memastikan secret dan route tetap sama. Jika penyalinan gagal sebelum container dibuat ulang, jalankan `docker start middleware-api` untuk menghidupkan container lama.
 
 ### Troubleshooting
 

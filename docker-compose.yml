@@ -14,9 +14,10 @@ services:
     environment:
       CONFIG_FILE: /app/data/config.json
     volumes:
-      - gateway-data:/app/data
+      - type: bind
+        source: /opt/middleware-api/data
+        target: /app/data
+        bind:
+          create_host_path: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
-
-volumes:
-  gateway-data:
