@@ -60,7 +60,11 @@ Tanpa `ADMIN_TOKEN`, proxy tetap berjalan tetapi API admin ditutup dengan `503`.
 
 ## Deploy ke server (Docker + Cloudflare Tunnel)
 
-Pola ini tidak membuka port publik di server. Container hanya listen di `127.0.0.1:8081`; Cloudflare Tunnel meneruskan HTTPS dari subdomain ke port tersebut. TLS ditangani Cloudflare, jadi tidak perlu nginx atau certbot.
+Konfigurasi Docker mempublikasikan port `8081` pada semua interface host (`8081:3000`). Akses langsung dari perangkat lain tersedia di `http://IP-SERVER:8081/admin/`, jika firewall/security group dan routing jaringan mengizinkan. Untuk akses internet di belakang router, diperlukan port forwarding.
+
+**Keamanan:** port langsung memakai HTTP. Jangan mengirim token admin atau secret melalui HTTP pada jaringan tidak tepercaya. Batasi akses port `8081` ke IP/jaringan tepercaya; jangan mengandalkan firewall host tanpa memeriksa aturan Docker, karena published port dapat melewati sebagian aturan firewall.
+
+Cloudflare Tunnel tetap dapat meneruskan HTTPS dari subdomain ke `http://localhost:8081`. TLS domain ditangani Cloudflare, jadi tidak perlu nginx atau certbot. Jika ingin akses hanya lewat tunnel, ubah mapping menjadi `127.0.0.1:8081:3000`.
 
 Prasyarat: Docker + Docker Compose, `cloudflared` yang sudah berjalan sebagai service dengan tunnel aktif, dan domain yang dikelola Cloudflare.
 
